@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//d/projects_v2/RAG/chatbot/components/**)",
+      "Read(//d/projects_v2/RAG/chatbot/app/**)",
+      "Read(//d/projects_v2/RAG/v1/**)"
+    ]
+  }
+}
