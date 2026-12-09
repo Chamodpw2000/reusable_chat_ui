@@ -1,30 +1,28 @@
-# reusable-chat-ui
+# rag-ui-cpw
 
-A drop-in React chat component for RAG (retrieval-augmented generation) apps.
+A drop-in React chat component for RAG chatbots backed by an AWS Lambda Function URL.
 
-- Streams answers over server-sent events (SSE), or takes one JSON response.
-- Renders markdown, `[n]` citation markers and the sources the answer used.
-- Sends your **prompts, model, embedding and retrieval settings** to the backend with every request, so one component works for any domain, any model and any vector store.
-- Includes a headless hook (`useRagChat`) for custom UIs and a server proxy helper (`reusable-chat-ui/server`) that keeps API keys and AWS credentials off the browser.
-
-It calls the API exactly the way the original Insurellm chatbot does: `POST {message, history}`, then reads `data: {"content": ...}`, `data: {"sources": [...]}` and `data: [DONE]` events.
+- Streams answers over server-sent events (SSE) and renders them as markdown.
+- Shows `[n]` citation markers and the sources the answer cites. Each source expands to show its passage.
+- Has Stop, Retry, Copy and Clear buttons, plus starter prompts, theming and editable labels.
+- Includes a server proxy (`rag-ui-cpw/server`) that signs requests with AWS SigV4, so the AWS keys stay on the server.
 
 ## Install
 
 ```bash
-npm install reusable-chat-ui
-# only if you sign backend requests with AWS SigV4 (Lambda Function URL with IAM auth):
-npm install aws4fetch
+npm install rag-ui-cpw
 ```
 
-React 18 or 19 is required. No Tailwind or other CSS framework is needed.
+Needs React 18 or 19. No Tailwind or other CSS framework is needed.
 
-## Quick start (Next.js App Router)
+## Usage (Next.js App Router)
+
+**1. The page**
 
 ```tsx
 // app/page.tsx
-import { ChatInterface } from 'reusable-chat-ui';
-import 'reusable-chat-ui/styles.css';
+import { ChatInterface } from 'rag-ui-cpw';
+import 'rag-ui-cpw/styles.css';
 
 export default function Page() {
     return (
@@ -33,16 +31,8 @@ export default function Page() {
                 endpoint="/api/chat"
                 name="Insurellm Assistant"
                 placeholder="Ask about products, employees or contracts…"
-                greeting="Hello! Ask me anything about Insurellm."
+                greeting="Hello! Ask me anything about Insurellm, its employees, products or contracts."
                 starterPrompts={['What is Bizllm?', 'Who is the CEO?']}
-                domain="Insurellm, an insurance technology company"
-                systemPrompt="You are the Insurellm knowledge assistant. Answer ONLY from the numbered context passages…"
-                queryRewritePrompt="Rewrite the user's latest message into a standalone search query…"
-                model={{ provider: 'openai', name: 'gpt-4.1-mini', temperature: 0 }}
-                embedding={{ provider: 'openai', model: 'text-embedding-3-small', dimensions: 1536 }}
-                retrieval={{ searchType: 'hybrid', vectorK: 20, keywordK: 20, topK: 8, maxPerDocument: 2,
-                             rerank: { enabled: true, model: 'cohere.rerank-v3-5:0', topN: 8 } }}
-                historyConfig={{ maxMessages: 6, maxCharsPerMessage: 1500, rewriteQuery: true }}
                 maxHistoryMessages={20}
             />
         </div>
@@ -50,9 +40,13 @@ export default function Page() {
 }
 ```
 
+The component fills its parent's height, so give the parent a height. It is a client component (the bundle starts with `'use client'`), so a Server Component page can render it directly.
+
+**2. The API route**
+
 ```ts
-// app/api/chat/route.ts — same-origin proxy to your backend (replaces the hand-written route)
-import { createChatProxy } from 'reusable-chat-ui/server';
+// app/api/chat/route.ts
+import { createChatProxy } from 'rag-ui-cpw/server';
 
 export const runtime = 'nodejs';
 
@@ -66,118 +60,52 @@ export const POST = createChatProxy({
 });
 ```
 
-The component is a client component (the bundle starts with `'use client'`), so it can be rendered straight from a Server Component page. It also works in Vite, CRA, Remix and other React apps.
+```bash
+# .env.local
+CHAT_API_URL=https://<id>.lambda-url.us-east-1.on.aws
+CHAT_API_ACCESS_KEY_ID=...
+CHAT_API_SECRET_ACCESS_KEY=...
+CHAT_API_REGION=us-east-1
+```
 
-## Props
+The IAM user behind these keys needs `lambda:InvokeFunctionUrl` on the function.
 
-### Connection
+## `<ChatInterface>` props
 
 | Prop | Type | Default | Description |
 |---|---|---|---|
-| `endpoint` | `string` | **required** | Chat endpoint URL, e.g. `/api/chat` or `http://localhost:8000/chat/stream`. |
-| `mode` | `'stream' \| 'json'` | `'stream'` | SSE streaming, or one JSON response (`{ reply, sources? }`). |
-| `method` | `string` | `'POST'` | HTTP method. |
-| `headers` | `Record<string,string> \| () => Promise<Record<string,string>>` | | Extra headers. A function is called before every request (e.g. for a fresh auth token). |
-| `credentials` | `RequestCredentials` | | Passed to `fetch` (e.g. `'include'` for cookies). |
-| `fetcher` | `typeof fetch` | global `fetch` | Custom fetch. |
-| `sessionId` | `string` | | Sent as `sessionId` for backends with server-side state. |
-| `maxHistoryMessages` | `number` | all | Send at most the last N history messages. The original Python backend rejects more than 20. |
-| `includeGreetingInHistory` | `boolean` | `true` | Send the greeting as the first `assistant` history item (as the original app does). |
-| `buildRequestBody` | `(message, history, { config, sessionId }) => unknown` | see below | Change the request body shape. |
-| `parseStreamEvent` | `(data: string) => StreamEvent \| null` | see below | Parse one SSE `data:` payload. `openAIParseStreamEvent` and `plainTextParseStreamEvent` are exported. |
-| `parseResponse` | `(data: unknown) => string \| StreamEvent` | `data.reply` | JSON mode parser. |
-| `requireDoneEvent` | `boolean` | `true` | Treat a stream that ends without `[DONE]` as an error. |
+| `endpoint` | `string` | **required** | Chat endpoint, usually the proxy route `/api/chat`. |
+| `headers` | `Record<string,string>` or `() => Promise<Record<string,string>>` | | Extra request headers. A function is called before every request (e.g. for a fresh auth token). |
+| `maxHistoryMessages` | `number` | all | Send only the last N messages as history. The Lambda rejects more than 20, so set `20` to keep long chats working. |
+| `name` | `string` | `'Assistant'` | Shown in the header. |
+| `placeholder` | `string` | `'Type your message...'` | Input placeholder. |
+| `greeting` | `string` | `'Hello! How can I assist you today?'` | First assistant message. `""` for none. |
+| `starterPrompts` | `string[]` | | Clickable example questions, shown until the first message. |
+| `theme` | `Partial<ChatTheme>` | | Colours, radius and font; see Theming. |
+| `labels` | `Partial<ChatLabels>` | English | Button and status text: `send, stop, clear, copy, copied, retry, thinking, typing, sources, stopped, inputAriaLabel`. |
+| `className` | `string` | | Extra classes for the outer container. |
 
-### RAG settings (sent as `config`)
+## How it calls the API
 
-Every one of these is optional. Set ones are merged into `config` in the request body; unset ones are not sent.
-
-| Prop | Sent as | Description |
-|---|---|---|
-| `name` | `config.assistantName` | Assistant name, also shown in the header. |
-| `domain` | `config.domain` | What the assistant knows about. |
-| `language` | `config.language` | Reply language. |
-| `systemPrompt` | `config.prompts.system` | System prompt for the answering model. |
-| `queryRewritePrompt` | `config.prompts.queryRewrite` | Turns follow-ups into standalone search queries. |
-| `answerPromptTemplate` | `config.prompts.answerTemplate` | Final user message, e.g. `"Context:\n{context}\n\nQuestion: {question}"`. |
-| `contextTemplate` | `config.prompts.contextTemplate` | Format of one passage, e.g. `"[{n}]\n{content}"`. |
-| `noAnswerMessage` | `config.prompts.noAnswer` | Reply when the documents don't have the answer. |
-| `prompts` | `config.prompts` | Any other named prompts (guardrails, routing, summarising…). |
-| `model` | `config.model` | `{ provider, name, temperature, maxTokens, topP, stop, … }` |
-| `rewriteModel` | `config.rewriteModel` | Model for query rewriting, if different. |
-| `embedding` | `config.embedding` | `{ provider, model, dimensions, … }` |
-| `retrieval` | `config.retrieval` | `{ knowledgeBase, namespace, searchType, topK, vectorK, keywordK, rrfK, maxPerDocument, scoreThreshold, filters, rerank: { enabled, provider, model, topN } }` |
-| `chunking` | `config.chunking` | `{ strategy, maxTokens, overlapTokens, minTokens }` |
-| `historyConfig` | `config.history` | `{ maxMessages, maxCharsPerMessage, rewriteQuery }` |
-| `citations` | `config.citations` | `{ enabled, returnSources, snippetChars }` |
-| `metadata` | `config.metadata` | Anything else (tenant, user id, feature flags…). |
-| `rag` | `config` | A whole `RagConfig` object. The props above override its fields. |
-
-Every config object also accepts extra keys, so provider-specific options pass straight through.
-
-The placeholders `{assistant_name}`, `{domain}`, `{context}`, `{question}`, `{conversation}` and `{language}` are a suggested convention. The component sends prompts unchanged; your backend fills them in.
-
-### UI
-
-| Prop | Default | Description |
-|---|---|---|
-| `title` | `name` | Header text. |
-| `placeholder` | `'Type your message...'` | Input placeholder. |
-| `greeting` | `'Hello! How can I assist you today?'` | First assistant message. `""` for none. |
-| `initialMessages` | | Start from a saved conversation. |
-| `errorMessage` | `'Sorry, something went wrong. Please try again.'` | Shown when a request fails before any text arrives. |
-| `starterPrompts` | | Clickable example questions, shown until the first message. |
-| `showSources` | `true` | `[n]` markers and the sources list. |
-| `sourcesDisplay` | `'cited'` | `'cited'` lists only cited sources; `'all'` lists every source. |
-| `showHeader`, `showCopyButton`, `showClearButton`, `showStopButton`, `showRetryButton` | `true` | Toggle parts of the UI. |
-| `headerActions`, `footer` | | Extra React content in the header / under the input. |
-| `renderMessage(message, chat)` | | Replace a bubble's content (return `undefined` for the default). |
-| `renderMessageActions(message, chat)` | | Add content under replies, e.g. thumbs up/down. |
-| `markdownComponents`, `remarkPlugins` | | Override markdown rendering or add plugins. |
-| `labels` | English | Translate every UI string: `send, stop, clear, copy, copied, retry, thinking, typing, sources, stopped, inputAriaLabel`. |
-| `theme` | | Colours, radius and font; see Theming. |
-| `colorScheme` | `'light'` | `'light'`, `'dark'` or `'auto'` (follow the OS). |
-| `maxInputLength`, `autoFocus`, `disabled` | | Input behaviour. |
-| `className`, `style` | | Outer container. The component fills its parent's height. |
-| `chatRef(chat)` | | Receives the chat state and actions (`send`, `stop`, `reset`, `retry`, `setMessages`…). |
-
-### Callbacks
-
-`onSend(message)`, `onResponse(message)` (reply finished), `onStreamEvent(event)`, `onError(error)`, `onMessagesChange(messages)` (for persistence).
-
-## API contract
-
-### Request
+The component sends:
 
 ```http
 POST /api/chat
 Content-Type: application/json
-Accept: text/event-stream
-```
 
-```json
 {
   "message": "How much does it cost?",
   "history": [
     { "role": "assistant", "content": "Hello! Ask me anything about Insurellm." },
     { "role": "user", "content": "what is bizllm?" },
     { "role": "assistant", "content": "Bizllm is ... [1]" }
-  ],
-  "sessionId": "optional",
-  "config": {
-    "assistantName": "Insurellm Assistant",
-    "prompts": { "system": "...", "queryRewrite": "..." },
-    "model": { "provider": "openai", "name": "gpt-4.1-mini", "temperature": 0 },
-    "retrieval": { "topK": 8, "rerank": { "enabled": true } }
-  }
+  ]
 }
 ```
 
-`history` is every earlier message, excluding failed replies. With no RAG props set, the body is exactly `{ message, history }`, the same as the original app.
+`history` is every earlier message, including the greeting. Failed replies are left out.
 
-### Streaming response (`mode="stream"`)
-
-`Content-Type: text/event-stream`. Each event is one `data:` line holding JSON, followed by a blank line:
+It expects `text/event-stream` back. Each event is one `data:` line followed by a blank line:
 
 ```
 data: {"content": "Bizllm has three pricing tiers:\n- Business"}
@@ -186,8 +114,6 @@ data: {"content": " Tier: $6,000/month [1]"}
 
 data: {"sources": [{"n": 1, "title": "Bizllm", "heading": "Pricing", "doc_path": "products/Bizllm.md", "score": 0.91, "snippet": "## Pricing ..."}]}
 
-data: {"metadata": {"rewrittenQuery": "How much does Bizllm cost?"}}
-
 data: [DONE]
 
 ```
@@ -195,101 +121,47 @@ data: [DONE]
 | Event | Effect |
 |---|---|
 | `{"content": "..."}` | Appended to the reply. |
-| `{"sources": [...]}` | Sources for the reply. `n` matches the `[n]` citations. Optional fields: `title`, `heading`, `doc_path`, `url`, `score`, `snippet`. |
-| `{"metadata": {...}}` | Merged into `message.metadata` (optional). |
+| `{"sources": [...]}` | Sources for the reply. `n` matches the `[n]` citations; only cited sources are listed. |
 | `{"error": "..."}` | The reply is marked as failed. |
 | `[DONE]` | The reply is complete. |
 
-For other formats, pass `parseStreamEvent`. For example, `openAIParseStreamEvent` reads OpenAI chat-completion chunks directly.
+The reply is marked as failed, with a Retry button, if:
 
-### JSON response (`mode="json"`)
+- the response status is not 2xx,
+- an `error` event arrives, or
+- the stream ends before `[DONE]`.
 
-```json
-{ "reply": "Bizllm costs $6,000/month [1]", "sources": [ ... ] }
-```
+Any text received before the failure is kept.
 
-### Errors
+## `createChatProxy({ upstreamUrl, awsSigV4 })`
 
-A non-2xx status marks the reply as failed and shows `errorMessage` (or keeps any partial text). `onError` receives a `ChatRequestError` with `status` and `serverMessage` (read from `{ error }`, `{ message }` or `{ detail }` in the body).
+Returns a `POST(request: Request) => Promise<Response>` handler. It:
 
-## Backend example (FastAPI)
+- signs the request with AWS SigV4 (service `lambda`, default region `us-east-1`) and forwards the body unchanged;
+- streams the SSE answer back with `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`;
+- cancels the Lambda call if the user leaves the page;
+- returns these JSON errors:
 
-The existing Python backend ignores unknown fields, so it keeps working unchanged. To use the settings, accept `config`:
-
-```python
-from pydantic import BaseModel, Field
-
-class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
-    history: list[HistoryItem] = Field(default_factory=list, max_length=20)
-    sessionId: str | None = None
-    config: dict = Field(default_factory=dict)
-
-@app.post("/chat/stream")
-def chat_stream(req: ChatRequest):
-    cfg = req.config
-    prompts = cfg.get("prompts", {})
-    system = prompts.get("system", ANSWER_SYSTEM)
-    model = cfg.get("model", {}).get("name", CHAT_MODEL)
-    top_k = cfg.get("retrieval", {}).get("topK", RERANK_TOP)
-    ...
-```
-
-> **Security:** prompts and model settings come from the browser, so any user can change them.
-> For a public app, decide on the server which values it trusts, for example with `transformBody` in the proxy:
->
-> ```ts
-> export const POST = createChatProxy({
->     upstreamUrl: process.env.CHAT_API_URL!,
->     transformBody: (body) => ({ ...body, config: { ...(body.config as object), prompts: { system: SERVER_SYSTEM_PROMPT }, model: { name: 'gpt-4.1-mini' } } }),
-> });
-> ```
-
-## Server proxy: `createChatProxy(options)`
-
-Returns a `(request: Request) => Promise<Response>` handler for Next.js App Router, Remix, SvelteKit, Hono, Bun, Deno or Cloudflare Workers.
-
-| Option | Default | Description |
+| Status | Body | When |
 |---|---|---|
-| `upstreamUrl` | **required** | Full backend URL. |
-| `headers` | | Headers for the backend (object or `(request) => object`), e.g. an API key. |
-| `awsSigV4` | | `{ accessKeyId, secretAccessKey, sessionToken?, region = 'us-east-1', service = 'lambda' }`. Needs `aws4fetch`. |
-| `maxBodyBytes` | `100000` | Larger bodies get 413. |
-| `transformBody` | | Rewrite the parsed body before forwarding. |
-| `passthroughStatuses` | `[400, 401, 403, 413, 422, 429]` | Backend statuses passed through; others become 502. |
-| `fetcher`, `onError` | | Custom fetch; error logging. |
-
-SSE responses are streamed through with `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`. If the user leaves the page, the backend call is cancelled.
-
-## Headless usage
-
-```tsx
-import { useRagChat } from 'reusable-chat-ui';
-
-function MyChat() {
-    const chat = useRagChat({ endpoint: '/api/chat', rag: { prompts: { system: '…' } } });
-    return (
-        <>
-            {chat.messages.map((m) => <p key={m.id}>{m.role}: {m.content}</p>)}
-            <input value={chat.input} onChange={(e) => chat.setInput(e.target.value)} />
-            <button onClick={() => chat.send()} disabled={chat.isLoading}>Send</button>
-            {chat.isLoading && <button onClick={chat.stop}>Stop</button>}
-        </>
-    );
-}
-```
-
-Without React, `sendChatRequest(body, options, onEvent, signal)` and `readSSE(stream)` are exported too.
+| 500 | `{"error":"Chat service is not configured"}` | URL or keys are missing. |
+| 413 | `{"error":"Request too large"}` | Body over 100 kB. |
+| 502 | `{"error":"Chat service unavailable"}` | The Lambda could not be reached. |
+| 422 | `{"error":"Chat service error"}` | The Lambda rejected the input. |
+| 502 | `{"error":"Chat service error"}` | Any other Lambda error. A 403 usually means a signing or permission problem. |
 
 ## Theming
 
-Use the `theme` prop:
-
 ```tsx
-<ChatInterface theme={{ primary: '#7c3aed', userBubble: '#7c3aed', assistantBubble: '#f3f4f6', assistantText: '#111827', radius: '12px', fontFamily: 'Poppins, sans-serif' }} />
+<ChatInterface
+    endpoint="/api/chat"
+    theme={{ primary: '#7c3aed', userBubble: '#7c3aed', assistantBubble: '#f3f4f6', assistantText: '#111827', radius: '12px', fontFamily: 'Poppins, sans-serif' }}
+/>
 ```
 
-Or set CSS variables on `.rcu-root`: `--rcu-primary`, `--rcu-bg`, `--rcu-user-bg`, `--rcu-assistant-bg`, `--rcu-error-bg`, `--rcu-text`, `--rcu-muted`, `--rcu-border`, `--rcu-input-bg`, `--rcu-input-area-bg`, `--rcu-source-bg`, `--rcu-scrollbar`, `--rcu-radius`, `--rcu-bubble-radius`, `--rcu-font`, `--rcu-font-size`. Every element has an `rcu-*` class for further styling.
+Available `theme` keys: `primary`, `primaryText`, `background`, `headerBackground`, `inputAreaBackground`, `inputBackground`, `text`, `mutedText`, `border`, `userBubble`, `userText`, `assistantBubble`, `assistantText`, `errorBubble`, `errorText`, `sourceBackground`, `radius`, `bubbleRadius`, `fontFamily`, `fontSize`.
+
+Each one sets a CSS variable on `.rcu-root` (`--rcu-primary`, `--rcu-user-bg`, …), so you can also set them from your own CSS. Every element has an `rcu-*` class for further styling.
 
 ## Development
 
@@ -298,5 +170,5 @@ npm install
 npm test          # vitest
 npm run typecheck
 npm run build     # dist/index.js, dist/server.js, dist/styles.css + .d.ts
-npm pack          # try the tarball in another app: npm install ../reusable_chat_ui/reusable-chat-ui-0.1.0.tgz
+npm pack          # try the tarball in another app: npm install ../reusable_chat_ui/rag-ui-cpw-0.1.0.tgz
 ```

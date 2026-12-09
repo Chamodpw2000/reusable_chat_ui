@@ -1,46 +1,53 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChatProxy } from '../src/server';
 import { sse, streamResponse } from './helpers';
 
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+
 const req = (body: string) => new Request('http://localhost/api/chat', { method: 'POST', body });
+const awsSigV4 = { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'secret', region: 'us-east-1' };
+const upstreamUrl = 'https://abc.lambda-url.us-east-1.on.aws/chat/stream';
 
 describe('createChatProxy', () => {
-    it('forwards the body and streams the SSE response back', async () => {
-        const fetcher = vi.fn().mockResolvedValue(streamResponse([sse({ content: 'hi' }), sse('[DONE]')]));
-        const POST = createChatProxy({ upstreamUrl: 'https://backend/chat/stream', fetcher, headers: { 'x-api-key': 'k' } });
+    it('signs the request for Lambda and streams the SSE response back', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(streamResponse([sse({ content: 'hi' }), sse('[DONE]')]));
+        vi.stubGlobal('fetch', fetchMock);
+        const POST = createChatProxy({ upstreamUrl, awsSigV4 });
+
         const res = await POST(req('{"message":"q","history":[]}'));
         expect(res.headers.get('content-type')).toBe('text/event-stream');
         expect(res.headers.get('cache-control')).toBe('no-cache, no-transform');
         expect(await res.text()).toBe(sse({ content: 'hi' }) + sse('[DONE]'));
-        const [url, init] = fetcher.mock.calls[0];
-        expect(url).toBe('https://backend/chat/stream');
-        expect(init.headers['x-api-key']).toBe('k');
-        expect(init.body).toBe('{"message":"q","history":[]}');
-    });
 
-    it('lets the server override config', async () => {
-        const fetcher = vi.fn().mockResolvedValue(streamResponse([sse('[DONE]')]));
-        const POST = createChatProxy({
-            upstreamUrl: 'https://backend',
-            fetcher,
-            transformBody: (b) => ({ ...b, config: { ...(b.config as object), prompts: { system: 'server' } } }),
-        });
-        await POST(req('{"message":"q","config":{"prompts":{"system":"evil"},"model":{"name":"m"}}}'));
-        expect(JSON.parse(fetcher.mock.calls[0][1].body).config).toEqual({ prompts: { system: 'server' }, model: { name: 'm' } });
+        const signed = fetchMock.mock.calls[0][0] as Request;
+        expect(signed.url).toBe(upstreamUrl);
+        expect(signed.method).toBe('POST');
+        expect(signed.headers.get('authorization')).toMatch(
+            /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/us-east-1\/lambda\/aws4_request/,
+        );
+        expect(await signed.text()).toBe('{"message":"q","history":[]}');
     });
 
     it('maps errors like the original route', async () => {
-        const big = createChatProxy({ upstreamUrl: 'u', maxBodyBytes: 5, fetcher: vi.fn() });
-        expect((await big(req('123456'))).status).toBe(413);
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-        const down = createChatProxy({ upstreamUrl: 'u', fetcher: vi.fn().mockRejectedValue(new Error('x')) });
-        expect((await down(req('{}'))).status).toBe(502);
+        const unconfigured = createChatProxy({ upstreamUrl: '', awsSigV4 });
+        expect((await unconfigured(req('{}'))).status).toBe(500);
 
-        const r422 = createChatProxy({ upstreamUrl: 'u', fetcher: vi.fn().mockResolvedValue(new Response('', { status: 422 })) });
-        expect((await r422(req('{}'))).status).toBe(422);
+        const POST = createChatProxy({ upstreamUrl, awsSigV4 });
+        expect((await POST(req('x'.repeat(100_001)))).status).toBe(413);
 
-        const r500 = createChatProxy({ upstreamUrl: 'u', fetcher: vi.fn().mockResolvedValue(new Response('', { status: 500 })) });
-        const res = await r500(req('{}'));
+        vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network')));
+        expect((await POST(req('{}'))).status).toBe(502);
+
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 422 })));
+        expect((await POST(req('{}'))).status).toBe(422);
+
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })));
+        const res = await POST(req('{}'));
         expect(res.status).toBe(502);
         expect(await res.json()).toEqual({ error: 'Chat service error' });
     });

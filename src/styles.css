@@ -1,4 +1,4 @@
-/* reusable-chat-ui: plain CSS, no Tailwind needed. Theme with the --rcu-* variables or the `theme` prop. */
+/* rag-ui-cpw: plain CSS, no Tailwind needed. Theme with the --rcu-* variables or the `theme` prop. */
 
 .rcu-root {
     --rcu-primary: #22c55e;
@@ -35,34 +35,6 @@
     font-family: var(--rcu-font);
     font-size: var(--rcu-font-size);
     line-height: 1.5;
-}
-
-.rcu-root[data-color-scheme='dark'] {
-    --rcu-primary: #16a34a;
-    --rcu-bg: #111827;
-    --rcu-input-area-bg: #1f2937;
-    --rcu-input-bg: #374151;
-    --rcu-text: #f3f4f6;
-    --rcu-muted: #9ca3af;
-    --rcu-border: #374151;
-    --rcu-user-bg: #16a34a;
-    --rcu-assistant-bg: #1d4ed8;
-    --rcu-error-bg: #b91c1c;
-}
-
-@media (prefers-color-scheme: dark) {
-    .rcu-root[data-color-scheme='auto'] {
-        --rcu-primary: #16a34a;
-        --rcu-bg: #111827;
-        --rcu-input-area-bg: #1f2937;
-        --rcu-input-bg: #374151;
-        --rcu-text: #f3f4f6;
-        --rcu-muted: #9ca3af;
-        --rcu-border: #374151;
-        --rcu-user-bg: #16a34a;
-        --rcu-assistant-bg: #1d4ed8;
-        --rcu-error-bg: #b91c1c;
-    }
 }
 
 .rcu-root *,
@@ -164,8 +136,7 @@
     padding: 0.5rem 0.75rem;
     border-radius: var(--rcu-bubble-radius);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-    overflow-wrap: break-word;
-    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 
 .rcu-bubble-user {
@@ -306,15 +277,6 @@
     background: var(--rcu-muted);
 }
 
-.rcu-footer {
-    flex-shrink: 0;
-    padding: 0.25rem 0.75rem 0.5rem;
-    background: var(--rcu-input-area-bg);
-    color: var(--rcu-muted);
-    font-size: 0.75em;
-    text-align: center;
-}
-
 /* ----- Markdown ----- */
 
 .rcu-md > :first-child {
@@ -429,11 +391,6 @@
 
 .rcu-source summary {
     cursor: pointer;
-}
-
-.rcu-source a {
-    color: inherit;
-    text-decoration: underline;
 }
 
 .rcu-source-n {

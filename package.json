@@ -1,7 +1,7 @@
 {
-  "name": "reusable-chat-ui",
+  "name": "rag-ui-cpw",
   "version": "0.1.0",
-  "description": "A drop-in React chat component for RAG apps. It streams answers over SSE, shows citations and sources, and sends prompts, model and retrieval settings to any backend.",
+  "description": "A drop-in React chat component for RAG apps. It streams answers over SSE, shows citations and sources, and comes with a signed proxy for AWS Lambda Function URLs.",
   "license": "MIT",
   "type": "module",
   "sideEffects": [
@@ -48,16 +48,11 @@
     "node": ">=18"
   },
   "peerDependencies": {
-    "aws4fetch": "^1.0.20",
     "react": ">=18",
     "react-dom": ">=18"
   },
-  "peerDependenciesMeta": {
-    "aws4fetch": {
-      "optional": true
-    }
-  },
   "dependencies": {
+    "aws4fetch": "^1.0.20",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1"
   },
@@ -65,7 +60,6 @@
     "@testing-library/react": "^16.3.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "aws4fetch": "^1.0.20",
     "jsdom": "^26.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

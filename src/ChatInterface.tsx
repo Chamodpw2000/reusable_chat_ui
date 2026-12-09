@@ -1,19 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import type { Components } from 'react-markdown';
-import { mergeRagConfig } from './defaults';
-import { ChatMarkdown, SourceList, type PluggableList } from './markdown';
-import type {
-    ChatMessage,
-    ChunkingConfig,
-    CitationConfig,
-    EmbeddingConfig,
-    HistoryConfig,
-    ModelConfig,
-    RagConfig,
-    RagPrompts,
-    RetrievalConfig,
-} from './types';
-import { useRagChat, type UseRagChatOptions, type UseRagChatResult } from './useRagChat';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { ChatMarkdown, SourceList } from './markdown';
+import type { ChatMessage, HeadersInput } from './types';
+import { useChat } from './useChat';
 
 const MAX_TEXTAREA_HEIGHT = 200; // px: the input scrolls after this
 
@@ -93,80 +81,28 @@ const defaultLabels: ChatLabels = {
     inputAriaLabel: 'Message',
 };
 
-export interface ChatInterfaceProps extends Omit<UseRagChatOptions, 'rag'> {
-    // ----- Identity and text -----
-    /** Assistant name, shown in the header and sent as `config.assistantName`. */
+export interface ChatInterfaceProps {
+    /** URL of the chat endpoint, e.g. "/api/chat". */
+    endpoint: string;
+    /** Extra request headers, or a function returning them (e.g. to fetch a fresh token). */
+    headers?: HeadersInput;
+    /** Send at most this many history messages (most recent). Default: all. The Lambda accepts up to 20. */
+    maxHistoryMessages?: number;
+
+    /** Assistant name, shown in the header. */
     name?: string;
-    /** Header text; defaults to `name`. Kept for compatibility with the original component. */
-    title?: string;
     /** Input placeholder. */
     placeholder?: string;
-
-    // ----- RAG settings (all are merged into the `config` sent to the backend) -----
-    /** What the assistant knows about, e.g. "Insurellm, an insurance technology company". */
-    domain?: string;
-    language?: string;
-    /** System prompt for the answering model (`config.prompts.system`). */
-    systemPrompt?: string;
-    /** Standalone-question / condense prompt (`config.prompts.queryRewrite`). */
-    queryRewritePrompt?: string;
-    /** Final user-message template (`config.prompts.answerTemplate`), e.g. with {context} and {question}. */
-    answerPromptTemplate?: string;
-    /** Per-passage template (`config.prompts.contextTemplate`). */
-    contextTemplate?: string;
-    /** Reply for questions the documents can't answer (`config.prompts.noAnswer`). */
-    noAnswerMessage?: string;
-    /** Any other prompts, by name. */
-    prompts?: RagPrompts;
-    model?: ModelConfig;
-    rewriteModel?: ModelConfig;
-    embedding?: EmbeddingConfig;
-    retrieval?: RetrievalConfig;
-    chunking?: ChunkingConfig;
-    historyConfig?: HistoryConfig;
-    citations?: CitationConfig;
-    /** Anything else your backend needs. */
-    metadata?: Record<string, unknown>;
-    /** A full RAG config. The individual props above override its fields. */
-    rag?: RagConfig;
-
-    // ----- UI -----
+    /** First assistant message, shown before the user types. Pass "" for none. */
+    greeting?: string;
     /** Clickable example questions, shown until the user sends a message. */
     starterPrompts?: string[];
-    /** Show [n] citation markers and the sources list under replies. Default true. */
-    showSources?: boolean;
-    /** "cited": only sources the reply cites (default). "all": every source returned. */
-    sourcesDisplay?: 'cited' | 'all';
-    showHeader?: boolean;
-    showCopyButton?: boolean;
-    showClearButton?: boolean;
-    showStopButton?: boolean;
-    showRetryButton?: boolean;
-    /** Extra content in the header, right side (e.g. a logo or menu). */
-    headerActions?: ReactNode;
-    /** Shown under the input, e.g. a disclaimer. */
-    footer?: ReactNode;
-    /** Replace the content of a message bubble. Return undefined to use the default. */
-    renderMessage?: (message: ChatMessage, chat: UseRagChatResult) => ReactNode | undefined;
-    /** Extra content under each assistant reply (e.g. feedback buttons). */
-    renderMessageActions?: (message: ChatMessage, chat: UseRagChatResult) => ReactNode;
-    /** Override markdown elements. */
-    markdownComponents?: Components;
-    /** Extra remark plugins (e.g. remark-math). */
-    remarkPlugins?: PluggableList;
-    labels?: Partial<ChatLabels>;
+    /** Colours, radius and font. */
     theme?: Partial<ChatTheme>;
-    /** "light" (default), "dark", or "auto" to follow the OS setting. */
-    colorScheme?: 'light' | 'dark' | 'auto';
-    /** Longest message the user can type. */
-    maxInputLength?: number;
-    autoFocus?: boolean;
-    disabled?: boolean;
+    /** Text of every button and status label, e.g. for translation. */
+    labels?: Partial<ChatLabels>;
     /** Extra classes for the outer container (e.g. sizing or margins). */
     className?: string;
-    style?: CSSProperties;
-    /** Receives the chat state and actions, for controlling the chat from outside. */
-    chatRef?: (chat: UseRagChatResult) => void;
 }
 
 function CopyButton({ text, labels }: { text: string; labels: ChatLabels }) {
@@ -189,83 +125,24 @@ function CopyButton({ text, labels }: { text: string; labels: ChatLabels }) {
     );
 }
 
-export function ChatInterface(props: ChatInterfaceProps) {
-    const {
-        name = 'Assistant',
-        title,
-        placeholder = 'Type your message...',
-        greeting = 'Hello! How can I assist you today?',
-        domain,
-        language,
-        systemPrompt,
-        queryRewritePrompt,
-        answerPromptTemplate,
-        contextTemplate,
-        noAnswerMessage,
-        prompts,
-        model,
-        rewriteModel,
-        embedding,
-        retrieval,
-        chunking,
-        historyConfig,
-        citations,
-        metadata,
-        rag,
-        starterPrompts,
-        showSources = true,
-        sourcesDisplay = 'cited',
-        showHeader = true,
-        showCopyButton = true,
-        showClearButton = true,
-        showStopButton = true,
-        showRetryButton = true,
-        headerActions,
-        footer,
-        renderMessage,
-        renderMessageActions,
-        markdownComponents,
-        remarkPlugins,
-        labels: labelOverrides,
-        theme,
-        colorScheme = 'light',
-        maxInputLength,
-        autoFocus,
-        disabled,
-        className = '',
-        style,
-        chatRef,
-        ...chatOptions
-    } = props;
-
+export function ChatInterface({
+    endpoint,
+    headers,
+    maxHistoryMessages,
+    name = 'Assistant',
+    placeholder = 'Type your message...',
+    greeting = 'Hello! How can I assist you today?',
+    starterPrompts,
+    theme,
+    labels: labelOverrides,
+    className = '',
+}: ChatInterfaceProps) {
     const labels = { ...defaultLabels, ...labelOverrides };
-
-    const ragConfig = mergeRagConfig(rag, {
-        assistantName: props.name, // only when set, so the default body stays { message, history }
-        domain,
-        language,
-        prompts: {
-            ...prompts,
-            system: systemPrompt ?? prompts?.system,
-            queryRewrite: queryRewritePrompt ?? prompts?.queryRewrite,
-            answerTemplate: answerPromptTemplate ?? prompts?.answerTemplate,
-            contextTemplate: contextTemplate ?? prompts?.contextTemplate,
-            noAnswer: noAnswerMessage ?? prompts?.noAnswer,
-        },
-        model,
-        rewriteModel,
-        embedding,
-        retrieval,
-        chunking,
-        history: historyConfig,
-        citations,
-        metadata,
-    });
-
-    const chat = useRagChat({ ...chatOptions, greeting, rag: ragConfig });
-    const { messages, input, setInput, isLoading, send, stop, retry, reset } = chat;
-    useEffect(() => {
-        chatRef?.(chat);
+    const { messages, input, setInput, isLoading, send, stop, retry, reset } = useChat({
+        endpoint,
+        headers,
+        greeting,
+        maxHistoryMessages,
     });
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -291,8 +168,7 @@ export function ChatInterface(props: ChatInterfaceProps) {
         messageCount.current = messages.length;
         if (!el || !stickToBottom.current) return;
         // Glide to a new message; follow streamed text instantly so the view doesn't lag behind it.
-        const reduceMotion =
-            typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
         if (typeof el.scrollTo === 'function') {
             el.scrollTo({ top: el.scrollHeight, behavior: isNewMessage && !reduceMotion ? 'smooth' : 'auto' });
         } else {
@@ -309,7 +185,6 @@ export function ChatInterface(props: ChatInterfaceProps) {
     };
 
     const submit = (text?: string) => {
-        if (disabled) return;
         stickToBottom.current = true; // always jump to the newest message when sending
         void send(text);
         requestAnimationFrame(resizeTextarea);
@@ -329,71 +204,47 @@ export function ChatInterface(props: ChatInterfaceProps) {
         `rcu-bubble ${m.role === 'user' ? 'rcu-bubble-user' : m.error ? 'rcu-bubble-error' : 'rcu-bubble-assistant'}`;
 
     const bubbleContent = (m: ChatMessage) => {
-        const custom = renderMessage?.(m, chat);
-        if (custom !== undefined) return custom;
         if (!m.content) {
             if (m.pending) return <span className="rcu-pulse">{labels.thinking}</span>;
             if (m.stopped) return <span className="rcu-muted-inline">{labels.stopped}</span>;
             return null;
         }
         if (m.role === 'user') return <div className="rcu-plain">{m.content}</div>;
-        return (
-            <ChatMarkdown
-                text={m.content}
-                citations={showSources}
-                components={markdownComponents}
-                remarkPlugins={remarkPlugins}
-            />
-        );
+        return <ChatMarkdown text={m.content} citations />;
     };
 
     return (
-        <div
-            className={`rcu-root ${className}`}
-            data-color-scheme={colorScheme}
-            style={{ ...themeStyle, ...style } as CSSProperties}
-        >
-            {showHeader && (
-                <div className="rcu-header">
-                    <span className="rcu-title">{title ?? name}</span>
-                    <div className="rcu-header-right">
-                        {isLoading && <span className="rcu-typing">{labels.typing}</span>}
-                        {headerActions}
-                        {showClearButton && hasUserMessage && (
-                            <button type="button" className="rcu-header-button" onClick={reset}>
-                                {labels.clear}
-                            </button>
-                        )}
-                    </div>
+        <div className={`rcu-root ${className}`} style={themeStyle as CSSProperties}>
+            <div className="rcu-header">
+                <span className="rcu-title">{name}</span>
+                <div className="rcu-header-right">
+                    {isLoading && <span className="rcu-typing">{labels.typing}</span>}
+                    {hasUserMessage && (
+                        <button type="button" className="rcu-header-button" onClick={reset}>
+                            {labels.clear}
+                        </button>
+                    )}
                 </div>
-            )}
+            </div>
 
             <div ref={scrollRef} onScroll={handleScroll} className="rcu-messages" role="log" aria-live="polite">
-                {messages.map((m) => (
+                {messages.map((m, i) => (
                     <div key={m.id} className={`rcu-row rcu-row-${m.role}`}>
                         <div className={bubbleClass(m)}>
                             {bubbleContent(m)}
-                            {showSources && m.role === 'assistant' && m.sources && (
-                                <SourceList
-                                    text={m.content}
-                                    sources={m.sources}
-                                    display={sourcesDisplay}
-                                    label={labels.sources}
-                                    components={markdownComponents}
-                                />
+                            {m.role === 'assistant' && m.sources && (
+                                <SourceList text={m.content} sources={m.sources} label={labels.sources} />
                             )}
                         </div>
-                        {m.role === 'assistant' && !m.pending && !m.metadata?.greeting && (
+                        {/* No actions under the greeting */}
+                        {m.role === 'assistant' && !m.pending && !(i === 0 && greeting) && (
                             <div className="rcu-actions">
-                                {showCopyButton && m.content && !m.error && (
-                                    <CopyButton text={m.content} labels={labels} />
-                                )}
-                                {showRetryButton && m.error && m.id === lastMessage?.id && !isLoading && (
+                                {m.content && !m.error && <CopyButton text={m.content} labels={labels} />}
+                                {m.error && m.id === lastMessage?.id && !isLoading && (
                                     <button type="button" className="rcu-action" onClick={() => void retry()}>
                                         {labels.retry}
                                     </button>
                                 )}
-                                {renderMessageActions?.(m, chat)}
                             </div>
                         )}
                     </div>
@@ -402,13 +253,7 @@ export function ChatInterface(props: ChatInterfaceProps) {
                 {starterPrompts && starterPrompts.length > 0 && !hasUserMessage && !isLoading && (
                     <div className="rcu-starters">
                         {starterPrompts.map((p) => (
-                            <button
-                                key={p}
-                                type="button"
-                                className="rcu-starter"
-                                disabled={disabled}
-                                onClick={() => submit(p)}
-                            >
+                            <button key={p} type="button" className="rcu-starter" onClick={() => submit(p)}>
                                 {p}
                             </button>
                         ))}
@@ -430,9 +275,6 @@ export function ChatInterface(props: ChatInterfaceProps) {
                     aria-label={labels.inputAriaLabel}
                     placeholder={placeholder}
                     value={input}
-                    maxLength={maxInputLength}
-                    autoFocus={autoFocus}
-                    disabled={disabled}
                     onChange={(e) => {
                         setInput(e.target.value);
                         resizeTextarea();
@@ -445,21 +287,16 @@ export function ChatInterface(props: ChatInterfaceProps) {
                         }
                     }}
                 />
-                {isLoading && showStopButton ? (
+                {isLoading ? (
                     <button type="button" className="rcu-send rcu-stop" onClick={stop}>
                         {labels.stop}
                     </button>
                 ) : (
-                    <button
-                        type="submit"
-                        className="rcu-send"
-                        disabled={disabled || isLoading || input.trim() === ''}
-                    >
+                    <button type="submit" className="rcu-send" disabled={input.trim() === ''}>
                         {labels.send}
                     </button>
                 )}
             </form>
-            {footer && <div className="rcu-footer">{footer}</div>}
         </div>
     );
 }
